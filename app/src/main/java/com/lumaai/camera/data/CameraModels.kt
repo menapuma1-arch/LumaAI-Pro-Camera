@@ -4,12 +4,12 @@ import android.net.Uri
 import android.util.Size
 
 enum class CameraMode(val titleAr: String, val subtitleAr: String, val tag: String) {
-    AI_AUTO("AI تلقائي", "تحسين ذكي مباشر", "AI"),
-    PORTRAIT("بورتريه", "عزل الخلفية بالذكاء", "BOKEH"),
-    NIGHT("ليلي", "تكديس إطارات ومنع التشويش", "NIGHT"),
-    PRO("احترافي", "تحكم يدوي كامل", "PRO"),
-    VIDEO("فيديو 4K", "تصوير مستقر عالي الدقة", "VIDEO"),
-    DOCUMENT("مسح نصي", "توضيح الأوراق والنصوص", "SCAN")
+    CINEMA("سينمائي", "ألوان أفلام وعمق حقيقي", "CINE"),
+    PHOTO("صورة نقية", "أعلى دقة أصلية بدون تشويه", "HQ"),
+    NIGHT("ليلي OIS", "إضاءة ليلية وتوهج Halation", "NIGHT"),
+    PRO("احترافي PRO", "ISO • الغالق • DNG RAW", "PRO"),
+    VIDEO("فيديو 4K", "تصوير سينمائي مستقر", "4K"),
+    PORTRAIT("بورتريه", "ألوان بشرة كوداك وتوازن طبيعي", "PORT")
 }
 
 enum class GridType(val titleAr: String) {
@@ -28,16 +28,17 @@ enum class FlashMode(val titleAr: String) {
 }
 
 enum class AspectRatioMode(val titleAr: String, val ratioLabel: String) {
-    RATIO_4_3("4:3 كامل", "4:3"),
+    RATIO_4_3("4:3 كامل الحساس", "4:3"),
     RATIO_16_9("16:9 عريض", "16:9"),
+    RATIO_239_1("2.39:1 سينمائي", "2.39:1"),
     RATIO_1_1("1:1 مربع", "1:1")
 }
 
 enum class ImageOutputFormat(val titleAr: String, val extension: String, val mimeType: String) {
     JPEG_MAX("JPEG 100% (أقصى دقة)", "jpg", "image/jpeg"),
-    JPEG_HIGH("JPEG 92% (متوازن)", "jpg", "image/jpeg"),
+    JPEG_HIGH("JPEG 95% (ممتاز)", "jpg", "image/jpeg"),
     PNG_LOSSLESS("PNG (بدون فقدان)", "png", "image/png"),
-    WEBP_HIGH("WebP (ذكي عالي)", "webp", "image/webp")
+    WEBP_HIGH("WebP (جودة عالية)", "webp", "image/webp")
 }
 
 enum class VideoQualityMode(val titleAr: String, val shortLabel: String) {
@@ -51,7 +52,7 @@ enum class WhiteBalancePreset(val titleAr: String, val kelvin: Int) {
     DAYLIGHT("ضوء النهار", 5600),
     CLOUDY("غائم", 6500),
     SHADE("ظل", 7500),
-    INCANDESCENT("إضاءة دافئة", 3200),
+    INCANDESCENT("تنجستن دافئ", 3200),
     FLUORESCENT("فلورسنت", 4200)
 }
 
@@ -62,139 +63,222 @@ enum class SceneType(val titleAr: String, val badgeColorHex: Long) {
     BACKLIT_HDR("إضاءة خلفية (HDR)", 0xFFF5B73B),
     PORTRAIT("وجه / بورتريه", 0xFFF472B6),
     NATURE("طبيعة / سماء", 0xFF22C55E),
-    FOOD("طعام / ألوان غنية", 0xFFFB923C),
+    FOOD("طعام / ألوان دافئة", 0xFFFB923C),
     DOCUMENT("نص / مستند", 0xFFE2E8F0),
-    HIGH_CONTRAST("تباين عالي", 0xFF38BDF8)
+    HIGH_CONTRAST("تباين درامي", 0xFFF5B73B)
 }
 
 enum class PanelTab(val titleAr: String) {
-    FILTERS("فلاتر"),
-    AI_ENGINE("الذكاء AI"),
-    TONE("ألوان وإضاءة"),
+    FILTERS("أفلام سينمائية"),
+    CINEMA_FX("الملمس والسينما"),
+    TONE("الإضاءة والألوان"),
     MANUAL("يدوي PRO")
 }
 
+/**
+ * 3-Way DaVinci-style Filmic Color Grading preset in linear light.
+ * lift = shadow tint (-1..+1), gamma = midtone bias, gain = highlight tint.
+ */
 data class LutPreset(
     val id: String,
     val nameAr: String,
+    val subtitleAr: String,
     val accentHex: Long,
-    val exposure: Float = 0f,
-    val contrast: Float = 0f,
-    val saturation: Float = 0f,
-    val vibrance: Float = 0f,
-    val warmth: Float = 0f,
-    val tint: Float = 0f,
-    val highlights: Float = 0f,
-    val shadows: Float = 0f,
-    val sharpness: Float = 0f,
-    val vignette: Float = 0f,
-    val monochrome: Boolean = false,
-    val tealOrangeSplit: Float = 0f
+    val isPurePassthrough: Boolean = false,
+    // Tone curve shaping
+    val exposure: Float = 0f,          // EV stops (-1..+1)
+    val filmContrast: Float = 0f,      // Smooth ACES-style S-curve strength (0..1)
+    val blackPoint: Float = 0f,        // Negative crushes blacks deeper; positive lifts faded matte black (-0.12..+0.12)
+    val highlightRolloff: Float = 0f,  // Silky highlight compression (0..1)
+    // Color grading
+    val saturation: Float = 0f,        // -1..+1
+    val vibrance: Float = 0f,          // -1..+1
+    val warmth: Float = 0f,            // -1..+1
+    val tint: Float = 0f,              // -1..+1
+    // 3-way RGB offsets for Lift (shadows) / Gain (highlights) in linear light
+    val shadowR: Float = 0f,
+    val shadowG: Float = 0f,
+    val shadowB: Float = 0f,
+    val midR: Float = 0f,
+    val midG: Float = 0f,
+    val midB: Float = 0f,
+    val highR: Float = 0f,
+    val highG: Float = 0f,
+    val highB: Float = 0f,
+    // Optical film finish
+    val halation: Float = 0f,          // Warm red/amber glow around strong light sources (0..1)
+    val filmGrain: Float = 0f,         // Organic luminance 35mm grain (0..1)
+    val vignette: Float = 0f,          // Soft optical full-frame falloff (0..1)
+    val monochrome: Boolean = false
 )
 
 object LutPresets {
     val ALL: List<LutPreset> = listOf(
-        LutPreset("natural", "طبيعي", 0xFF94A3B8),
         LutPreset(
-            id = "ai_vivid",
-            nameAr = "AI نابض",
-            accentHex = 0xFF22C55E,
-            contrast = 0.14f,
-            saturation = 0.22f,
-            vibrance = 0.28f,
-            shadows = 0.18f,
-            highlights = -0.10f,
-            sharpness = 0.22f
+            id = "leica_auth",
+            nameAr = "لايكا أصلي",
+            subtitleAr = "عمق وظلال فاخرة",
+            accentHex = 0xFFE11D48,
+            exposure = -0.10f,
+            filmContrast = 0.58f,
+            blackPoint = -0.025f,
+            highlightRolloff = 0.55f,
+            saturation = -0.08f,
+            vibrance = 0.14f,
+            warmth = 0.05f,
+            shadowR = -0.01f, shadowG = 0.00f, shadowB = 0.02f,
+            highR = 0.03f, highG = 0.01f, highB = -0.02f,
+            filmGrain = 0.12f,
+            vignette = 0.28f
         ),
         LutPreset(
-            id = "leica_mono",
-            nameAr = "أبيض وأسود",
-            accentHex = 0xFFE2E8F0,
-            contrast = 0.34f,
-            shadows = -0.06f,
-            highlights = 0.12f,
-            sharpness = 0.25f,
-            vignette = 0.28f,
-            monochrome = true
-        ),
-        LutPreset(
-            id = "warm_film",
-            nameAr = "فيلم دافئ",
+            id = "leica_viv",
+            nameAr = "لايكا حيوي",
+            subtitleAr = "تباين وألوان نقية",
             accentHex = 0xFFF59E0B,
-            exposure = 0.04f,
-            contrast = 0.10f,
-            saturation = 0.08f,
-            warmth = 0.30f,
-            shadows = 0.12f,
-            vignette = 0.22f
-        ),
-        LutPreset(
-            id = "teal_orange",
-            nameAr = "سينمائي",
-            accentHex = 0xFF06B6D4,
-            contrast = 0.20f,
-            saturation = 0.16f,
-            vibrance = 0.22f,
-            warmth = 0.10f,
-            tealOrangeSplit = 0.65f,
+            exposure = -0.04f,
+            filmContrast = 0.45f,
+            blackPoint = -0.015f,
+            highlightRolloff = 0.50f,
+            saturation = 0.10f,
+            vibrance = 0.24f,
+            warmth = 0.08f,
+            shadowR = -0.01f, shadowG = 0.00f, shadowB = 0.015f,
+            highR = 0.03f, highG = 0.02f, highB = -0.015f,
+            filmGrain = 0.06f,
             vignette = 0.18f
         ),
         LutPreset(
-            id = "golden_hour",
-            nameAr = "الساعة الذهبية",
-            accentHex = 0xFFFBBF24,
-            exposure = 0.06f,
-            contrast = 0.08f,
-            vibrance = 0.26f,
-            warmth = 0.42f,
-            tint = 0.10f,
-            shadows = 0.16f
-        ),
-        LutPreset(
-            id = "night_clear",
-            nameAr = "ليل نقي",
-            accentHex = 0xFF818CF8,
-            exposure = 0.12f,
-            contrast = 0.18f,
-            shadows = 0.38f,
-            highlights = -0.20f,
-            warmth = -0.14f,
-            sharpness = 0.20f
-        ),
-        LutPreset(
-            id = "portrait_soft",
-            nameAr = "بورتريه ناعم",
-            accentHex = 0xFFF472B6,
-            exposure = 0.06f,
-            contrast = -0.04f,
-            saturation = -0.04f,
-            vibrance = 0.15f,
-            warmth = 0.10f,
-            tint = 0.06f,
-            shadows = 0.22f
-        ),
-        LutPreset(
-            id = "fuji_chrome",
-            nameAr = "كلاسيك كروم",
-            accentHex = 0xFF10B981,
-            contrast = 0.22f,
-            saturation = -0.12f,
-            vibrance = 0.14f,
-            warmth = -0.08f,
-            tint = -0.06f,
-            highlights = -0.16f,
-            shadows = 0.10f
-        ),
-        LutPreset(
-            id = "moody_matte",
-            nameAr = "غامق فخم",
-            accentHex = 0xFF64748B,
+            id = "cinestill_800t",
+            nameAr = "سينما 800T",
+            subtitleAr = "توهج نيون ليلي",
+            accentHex = 0xFF06B6D4,
             exposure = -0.08f,
-            contrast = 0.12f,
-            saturation = -0.18f,
-            warmth = -0.10f,
-            shadows = 0.15f,
+            filmContrast = 0.52f,
+            blackPoint = 0.01f,
+            highlightRolloff = 0.65f,
+            saturation = 0.06f,
+            vibrance = 0.16f,
+            warmth = -0.18f,
+            shadowR = -0.045f, shadowG = 0.015f, shadowB = 0.06f,
+            midR = -0.01f, midG = 0.005f, midB = 0.02f,
+            highR = 0.06f, highG = 0.01f, highB = -0.04f,
+            halation = 0.65f,
+            filmGrain = 0.26f,
+            vignette = 0.30f
+        ),
+        LutPreset(
+            id = "kodak_portra",
+            nameAr = "كوداك 400",
+            subtitleAr = "بشرة ناعمة دافئة",
+            accentHex = 0xFFFB923C,
+            exposure = 0.06f,
+            filmContrast = 0.30f,
+            blackPoint = 0.028f,
+            highlightRolloff = 0.72f,
+            saturation = -0.04f,
+            vibrance = 0.18f,
+            warmth = 0.18f,
+            tint = 0.04f,
+            shadowR = 0.015f, shadowG = 0.01f, shadowB = 0.02f,
+            midR = 0.03f, midG = 0.01f, midB = -0.015f,
+            highR = 0.04f, highG = 0.02f, highB = -0.03f,
+            halation = 0.18f,
+            filmGrain = 0.18f,
+            vignette = 0.16f
+        ),
+        LutPreset(
+            id = "teal_cinema",
+            nameAr = "هوليوود",
+            subtitleAr = "Teal & Orange",
+            accentHex = 0xFF0EA5E9,
+            exposure = -0.08f,
+            filmContrast = 0.62f,
+            blackPoint = -0.02f,
+            highlightRolloff = 0.60f,
+            saturation = 0.04f,
+            vibrance = 0.20f,
+            warmth = 0.04f,
+            shadowR = -0.055f, shadowG = 0.01f, shadowB = 0.055f,
+            midR = 0.02f, midG = 0.005f, midB = -0.01f,
+            highR = 0.07f, highG = 0.025f, highB = -0.05f,
+            halation = 0.22f,
+            filmGrain = 0.16f,
+            vignette = 0.32f
+        ),
+        LutPreset(
+            id = "fuji_eterna",
+            nameAr = "فوجي إيترنا",
+            subtitleAr = "أفلام هادئة ناعمة",
+            accentHex = 0xFF10B981,
+            exposure = 0.02f,
+            filmContrast = 0.22f,
+            blackPoint = 0.038f,
+            highlightRolloff = 0.78f,
+            saturation = -0.22f,
+            vibrance = 0.10f,
+            warmth = -0.04f,
+            tint = -0.04f,
+            shadowR = -0.02f, shadowG = 0.015f, shadowB = 0.02f,
+            highR = 0.015f, highG = 0.015f, highB = -0.01f,
+            filmGrain = 0.20f,
+            vignette = 0.20f
+        ),
+        LutPreset(
+            id = "golden_anamorphic",
+            nameAr = "ذهبي غروب",
+            subtitleAr = "دفء وسحر فيلمي",
+            accentHex = 0xFFFBBF24,
+            exposure = 0.00f,
+            filmContrast = 0.44f,
+            blackPoint = 0.016f,
+            highlightRolloff = 0.68f,
+            saturation = 0.06f,
+            vibrance = 0.24f,
+            warmth = 0.28f,
+            tint = 0.05f,
+            shadowR = 0.02f, shadowG = 0.00f, shadowB = -0.01f,
+            highR = 0.075f, highG = 0.035f, highB = -0.055f,
+            halation = 0.45f,
+            filmGrain = 0.18f,
+            vignette = 0.26f
+        ),
+        LutPreset(
+            id = "moody_emerald",
+            nameAr = "زمردي غامق",
+            subtitleAr = "طابع إيديتوريال فخم",
+            accentHex = 0xFF059669,
+            exposure = -0.14f,
+            filmContrast = 0.56f,
+            blackPoint = -0.01f,
+            highlightRolloff = 0.62f,
+            saturation = -0.20f,
+            vibrance = 0.12f,
+            warmth = -0.06f,
+            shadowR = -0.035f, shadowG = 0.02f, shadowB = 0.015f,
+            highR = 0.03f, highG = 0.025f, highB = -0.015f,
+            filmGrain = 0.18f,
             vignette = 0.36f
+        ),
+        LutPreset(
+            id = "noir_film",
+            nameAr = "نوار كلاسيك",
+            subtitleAr = "أبيض وأسود سينمائي",
+            accentHex = 0xFFE2E8F0,
+            exposure = -0.10f,
+            filmContrast = 0.72f,
+            blackPoint = -0.03f,
+            highlightRolloff = 0.55f,
+            filmGrain = 0.30f,
+            vignette = 0.38f,
+            monochrome = true
+        ),
+        LutPreset(
+            id = "clean_native",
+            nameAr = "نقي أصلي",
+            subtitleAr = "بدون تعديل ألوان",
+            accentHex = 0xFF94A3B8,
+            isPurePassthrough = true
         )
     )
 
@@ -202,32 +286,28 @@ object LutPresets {
 }
 
 data class EnhancementSettings(
-    val aiAutoEnabled: Boolean = true,
-    val aiStrength: Float = 0.72f,          // 0f..1f
-    val autoHdr: Float = 0.55f,             // 0f..1f (shadow recovery + highlight compression)
-    val superSharpness: Float = 0.45f,      // 0f..1f
-    val noiseReduction: Float = 0.35f,      // 0f..1f
-    val portraitBokeh: Float = 0.55f,       // 0f..1f
-    val beautySmooth: Float = 0.25f,        // 0f..1f
-    val multiFrameCount: Int = 1,           // 1, 3, 5
-    val documentBw: Boolean = false,
-    // Tone tuning (-1f..1f or 0f..1f)
-    val presetId: String = "natural",
-    val presetIntensity: Float = 0.85f,     // 0f..1f
-    val exposure: Float = 0f,               // -1f..1f
-    val contrast: Float = 0f,               // -1f..1f
-    val saturation: Float = 0f,             // -1f..1f
-    val vibrance: Float = 0f,               // -1f..1f
-    val warmth: Float = 0f,                 // -1f..1f
-    val tint: Float = 0f,                   // -1f..1f
-    val highlights: Float = 0f,             // -1f..1f
-    val shadows: Float = 0f,                // -1f..1f
-    val vignette: Float = 0f                // 0f..1f
+    // v2 Philosophy: NEVER destroy optical detail with fake CPU blur/sharpen by default!
+    val aiCoachEnabled: Boolean = true,      // Live scene analysis & metering advice only (non-destructive)
+    val presetId: String = "leica_auth",     // Leica Authentic cinema default!
+    val presetIntensity: Float = 0.85f,      // 0..1
+    val filmContrast: Float = 0.0f,          // Extra ACES S-curve (-0.5..+0.8)
+    val highlightProtection: Float = 0.35f,  // Silky highlight roll-off (0..1)
+    val blackPoint: Float = 0.0f,            // Negative = deeper black, Positive = matte fade (-0.1..+0.1)
+    val halation: Float = 0.0f,              // Extra optical red-amber glow (0..1)
+    val filmGrain: Float = 0.0f,             // Extra fine 35mm organic grain (0..1)
+    val luminanceClarity: Float = 0.0f,      // Gentle luminance-only micro-contrast (0..1, default OFF!)
+    val exposure: Float = 0f,                // -1..+1 EV grade offset
+    val saturation: Float = 0f,              // -1..+1
+    val vibrance: Float = 0f,                // -1..+1
+    val warmth: Float = 0f,                  // -1..+1
+    val tint: Float = 0f,                    // -1..+1
+    val vignette: Float = 0f,                // 0..1
+    val cinemaMeterBiasEv: Float = -0.3f     // Hardware AE metering bias (-0.7..+0.3) to protect skies/highlights!
 )
 
 data class ProManualSettings(
     val isoAuto: Boolean = true,
-    val isoValue: Int = 400,
+    val isoValue: Int = 100,
     val shutterAuto: Boolean = true,
     val shutterNanos: Long = 8_000_000L,    // 1/125s default
     val focusAuto: Boolean = true,
@@ -235,6 +315,7 @@ data class ProManualSettings(
     val whiteBalancePreset: WhiteBalancePreset = WhiteBalancePreset.AUTO,
     val hardwareEdgeHighQuality: Boolean = true,
     val hardwareNrHighQuality: Boolean = true,
+    val opticalStabilizationOn: Boolean = true,
     val aeLocked: Boolean = false
 )
 
@@ -251,16 +332,16 @@ data class DetectedFaceBox(
 data class AiAnalysisState(
     val sceneType: SceneType = SceneType.BALANCED,
     val confidence: Float = 0.0f,
-    val tipAr: String = "جاهز للتحليل الذكي المباشر...",
+    val tipAr: String = "جاري قراءة الإضاءة والمشهد...",
     val detectedLabels: List<String> = emptyList(),
     val faceCount: Int = 0,
     val faces: List<DetectedFaceBox> = emptyList(),
-    val avgLuminance: Float = 0.5f,          // 0..1
-    val dynamicRange: Float = 0.5f,          // 0..1
-    val shadowClipRatio: Float = 0f,         // 0..1
-    val highlightClipRatio: Float = 0f,      // 0..1
-    val colorCastWarmth: Float = 0f,         // -1..1 (+ warm, - cool)
-    val sharpnessScore: Float = 0.5f,        // 0..1
+    val avgLuminance: Float = 0.5f,
+    val dynamicRange: Float = 0.5f,
+    val shadowClipRatio: Float = 0f,
+    val highlightClipRatio: Float = 0f,
+    val colorCastWarmth: Float = 0f,
+    val sharpnessScore: Float = 0.5f,
     val recommendedExposureDelta: Float = 0f,
     val recommendedShadowLift: Float = 0f,
     val recommendedDenoise: Float = 0f,
@@ -290,16 +371,25 @@ data class AiAnalysisState(
     }
 }
 
+data class CameraLensOption(
+    val cameraId: String,
+    val label: String,           // e.g. "0.6x", "1x", "2x", "Macro"
+    val focalLengthMm: Float,
+    val isFront: Boolean = false
+)
+
 data class DeviceCameraCapabilities(
     val cameraId: String = "0",
     val hardwareLevel: String = "غير معروف",
     val maxPhotoSize: Size? = null,
     val maxMegapixels: Float = 0f,
     val supportedPhotoSizes: List<Size> = emptyList(),
-    val isoRange: IntRange = 100..3200,
+    val availableLenses: List<CameraLensOption> = emptyList(),
+    val isoRange: IntRange = 50..3200,
     val exposureTimeRangeNanos: LongRange = 100_000L..1_000_000_000L,
     val minFocusDistance: Float = 0f,
     val supportsRaw: Boolean = false,
+    val supportsOis: Boolean = false,
     val supportsHdrExtension: Boolean = false,
     val supportsNightExtension: Boolean = false,
     val supportsBokehExtension: Boolean = false,
@@ -315,10 +405,11 @@ data class UserPreferences(
     val videoQuality: VideoQualityMode = VideoQualityMode.UHD_4K,
     val videoStabilization: Boolean = true,
     val selectedResolutionIndex: Int = 0, // 0 = MAX resolution
+    val captureRawDng: Boolean = false,   // Real Camera2 16-bit sensor RAW/DNG save!
     val gridType: GridType = GridType.RULE_OF_THIRDS,
     val showHistogram: Boolean = true,
     val showLeveler: Boolean = true,
-    val showFaceBoxes: Boolean = true,
+    val showFaceBoxes: Boolean = false,   // Clean unobstructed cinema viewfinder by default
     val showAiTipBanner: Boolean = true,
     val shutterSoundEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
@@ -332,6 +423,7 @@ data class UserPreferences(
 data class CapturedMediaItem(
     val uri: Uri,
     val isVideo: Boolean = false,
+    val isRawDng: Boolean = false,
     val width: Int = 0,
     val height: Int = 0,
     val fileSizeBytes: Long = 0L,

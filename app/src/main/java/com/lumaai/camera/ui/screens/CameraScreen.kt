@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,7 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Compare
@@ -48,6 +46,7 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -87,8 +86,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.lumaai.camera.data.AspectRatioMode
 import com.lumaai.camera.data.CameraMode
 import com.lumaai.camera.data.FlashMode
+import com.lumaai.camera.data.GridType
 import com.lumaai.camera.data.PanelTab
 import com.lumaai.camera.processing.ImageEnhancer
 import com.lumaai.camera.ui.CameraViewModel
@@ -164,10 +165,10 @@ fun CameraScreen(
         }
     }
 
-    // Apply live hardware-accelerated ColorMatrix preview filter reflecting AI + LUT + Tone tuning
+    // Real-time cinema grade preview matching the active film stock
     val activeRecipe = state.activeRecipe
     LaunchedEffect(activeRecipe, state.compareOriginalLive) {
-        if (state.compareOriginalLive) {
+        if (state.compareOriginalLive || activeRecipe.isPurePassthrough) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 previewView.setRenderEffect(null)
             } else {
@@ -190,7 +191,7 @@ fun CameraScreen(
 
     LaunchedEffect(focusPoint) {
         if (focusPoint != null) {
-            delay(3200L)
+            delay(3600L)
             focusPoint = null
             showExposureSlider = false
         }
@@ -222,22 +223,39 @@ fun CameraScreen(
                 }
         )
 
-        // 2. Subtle top & bottom gradient vignettes for crisp HUD readability
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(140.dp)
-                .background(Brush.verticalGradient(listOf(Color(0xAA000000), Color.Transparent)))
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(230.dp)
-                .align(Alignment.BottomCenter)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
-        )
+        // 2. CinemaScope 2.39:1 Letterbox guide bars when selected
+        if (state.aspectRatio == AspectRatioMode.RATIO_239_1) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black.copy(alpha = 0.88f))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Color.Black.copy(alpha = 0.88f))
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(130.dp)
+                    .background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent)))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+            )
+        }
 
-        // 3. Viewfinder Overlays (Grid, Horizon Leveler, Live Face Boxes, Focus Reticle)
+        // 3. Viewfinder Overlays
         CompositionGridOverlay(gridType = state.preferences.gridType)
         if (state.preferences.showLeveler) {
             HorizonLevelerOverlay(rollAngleDeg = state.rollAngleDeg)
@@ -247,15 +265,14 @@ fun CameraScreen(
         }
         FocusReticleOverlay(focusPoint = focusPoint)
 
-        // 4. Shutter flash & Front Selfie Screen Flash
         if (state.isShutterFlashing) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.7f)))
+            Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.65f)))
         }
         if (state.isFrontFlashScreenActive) {
             Box(modifier = Modifier.fillMaxSize().background(Color(0xFFFFF7E6)))
         }
 
-        // 5. Main HUD Container
+        // 4. Main HUD
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -285,41 +302,16 @@ fun CameraScreen(
 
                     TopTextChip(
                         text = state.aspectRatio.ratioLabel,
-                        active = false,
+                        active = state.aspectRatio == AspectRatioMode.RATIO_239_1,
                         onClick = { viewModel.cycleAspectRatio(lifecycleOwner, previewView) }
                     )
 
-                    // Live AI Auto Toggle Badge
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                if (state.enhancements.aiAutoEnabled) LumaColors.AiEmerald.copy(alpha = 0.24f)
-                                else Color(0x8810141D)
-                            )
-                            .border(
-                                1.dp,
-                                if (state.enhancements.aiAutoEnabled) LumaColors.AiEmerald else Color.White.copy(alpha = 0.22f),
-                                RoundedCornerShape(18.dp)
-                            )
-                            .clickable { viewModel.toggleAiAuto() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (state.enhancements.aiAutoEnabled) LumaColors.AiEmerald else Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (state.enhancements.aiAutoEnabled) "AI نشط" else "AI متوقف",
-                            color = if (state.enhancements.aiAutoEnabled) LumaColors.AiEmerald else Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    // RAW DNG hardware toggle
+                    TopTextChip(
+                        text = "RAW",
+                        active = state.preferences.captureRawDng,
+                        onClick = { viewModel.toggleRawDng() }
+                    )
 
                     TopTextChip(
                         text = if (state.timerSeconds == 0) "مؤقت" else "${state.timerSeconds}ث",
@@ -330,7 +322,7 @@ fun CameraScreen(
 
                     TopIconButton(
                         icon = Icons.Rounded.GridOn,
-                        active = state.preferences.gridType != com.lumaai.camera.data.GridType.NONE,
+                        active = state.preferences.gridType != GridType.NONE,
                         contentDescription = "شبكة",
                         onClick = { viewModel.cycleGridType() }
                     )
@@ -343,7 +335,7 @@ fun CameraScreen(
                     )
                 }
 
-                // Second micro-row: Live AI Scene Coach Banner + Histogram + Resolution badge
+                // Second row: Active Cinema Film pill + Coach tip + Histogram
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -352,7 +344,7 @@ fun CameraScreen(
                     verticalAlignment = Alignment.Top
                 ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier.weight(1f).padding(end = 8.dp)
                     ) {
                         if (state.isRecordingVideo) {
@@ -379,19 +371,19 @@ fun CameraScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color(0x990A0D14))
-                                    .border(0.75.dp, Color(state.aiState.sceneType.badgeColorHex).copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    .border(0.75.dp, Color(state.aiState.sceneType.badgeColorHex).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(7.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
                                         .background(Color(state.aiState.sceneType.badgeColorHex))
                                 )
                                 Text(
-                                    text = if (state.compareOriginalLive) "عرض الأصل بدون تحسين (قبل)" else state.aiState.tipAr,
+                                    text = if (state.compareOriginalLive) "عرض الأصل بدون فيلم (قبل)" else state.aiState.tipAr,
                                     color = Color.White,
                                     fontSize = 10.sp,
                                     maxLines = 1
@@ -399,17 +391,29 @@ fun CameraScreen(
                             }
                         }
 
-                        // Compact sensor MP badge
-                        val mpText = if (state.capabilities.maxMegapixels > 0f) {
-                            "${String.format("%.1f", state.capabilities.maxMegapixels)} MP"
-                        } else "MAX"
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MiniBadge("$mpText • ${state.preferences.outputFormat.extension.uppercase()}", LumaColors.GoldAccent)
-                            if (state.enhancements.multiFrameCount > 1 && state.mode != CameraMode.VIDEO) {
-                                MiniBadge("${state.enhancements.multiFrameCount}× HDR", LumaColors.CyanAccent)
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            // Tappable film look badge
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xAA0A0D14))
+                                    .border(0.6.dp, LumaColors.GoldAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                    .clickable { viewModel.selectPanelTab(PanelTab.FILTERS) }
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Rounded.MovieFilter, contentDescription = null, tint = LumaColors.GoldAccent, modifier = Modifier.size(11.dp))
+                                Text(activeRecipe.presetNameAr, color = LumaColors.GoldAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
-                            if (state.aiState.faceCount > 0) {
-                                MiniBadge("${state.aiState.faceCount} وجه", Color(0xFFF472B6))
+                            if (state.capabilities.supportsOis) {
+                                MiniBadge("OIS", LumaColors.AiEmerald)
+                            }
+                            if (state.capabilities.maxMegapixels > 0f) {
+                                MiniBadge("${String.format("%.0f", state.capabilities.maxMegapixels)} MP", LumaColors.CyanAccent)
+                            }
+                            if (state.preferences.captureRawDng) {
+                                MiniBadge("DNG RAW", LumaColors.GoldAccent)
                             }
                         }
                     }
@@ -420,7 +424,7 @@ fun CameraScreen(
                 }
             }
 
-            // === MIDDLE: Vertical Exposure Slider & Countdown ===
+            // === MIDDLE AREA ===
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -436,7 +440,6 @@ fun CameraScreen(
                     )
                 }
 
-                // Exposure slider after tapping viewfinder
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showExposureSlider,
                     enter = fadeIn(),
@@ -454,11 +457,16 @@ fun CameraScreen(
                             .border(0.75.dp, LumaColors.GoldAccent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        Text("EV", color = LumaColors.GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            String.format("%+.1f EV", state.exposureEvStops),
+                            color = LumaColors.GoldAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Slider(
-                            value = state.exposureCompNormalized,
-                            onValueChange = { viewModel.setExposureComp(it) },
-                            valueRange = -1f..1f,
+                            value = state.exposureEvStops,
+                            onValueChange = { viewModel.setExposureEv(it) },
+                            valueRange = -2.0f..2.0f,
                             colors = SliderDefaults.colors(
                                 thumbColor = LumaColors.GoldAccent,
                                 activeTrackColor = LumaColors.GoldAccent
@@ -468,7 +476,6 @@ fun CameraScreen(
                     }
                 }
 
-                // Toast feedback pill
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.toastMessage != null,
                     enter = fadeIn(),
@@ -493,21 +500,20 @@ fun CameraScreen(
                     }
                 }
 
-                // Processing indicator pill
                 if (state.captureStatusAr != null) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .clip(RoundedCornerShape(20.dp))
                             .background(Color(0xDD0B0E16))
-                            .border(1.dp, LumaColors.AiEmerald.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                            .border(1.dp, LumaColors.GoldAccent.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = LumaColors.AiEmerald,
+                            color = LumaColors.GoldAccent,
                             strokeWidth = 2.5.dp
                         )
                         Text(state.captureStatusAr ?: "", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -515,9 +521,8 @@ fun CameraScreen(
                 }
             }
 
-            // === BOTTOM AREA: Zoom Pills, Expandable Drawer, Modes Carousel, Shutter Row ===
+            // === BOTTOM CONTROLS ===
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Quick Zoom + Before/After Compare + Pro Drawer Toggle Row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -525,7 +530,6 @@ fun CameraScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Before / After compare toggle
                     Box(
                         modifier = Modifier
                             .size(38.dp)
@@ -543,7 +547,6 @@ fun CameraScreen(
                         )
                     }
 
-                    // Zoom quick pills
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -578,7 +581,6 @@ fun CameraScreen(
                         }
                     }
 
-                    // Expand Pro Controls / AI Tuning Drawer
                     Box(
                         modifier = Modifier
                             .size(38.dp)
@@ -590,21 +592,19 @@ fun CameraScreen(
                     ) {
                         Icon(
                             Icons.Rounded.Tune,
-                            contentDescription = "خيارات احترافية",
+                            contentDescription = "أفلام وتحكم احترافي",
                             tint = if (state.isControlsDrawerOpen) Color.Black else Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                // Expandable Pro Controls Drawer (LUTs / AI / Tone / Manual Camera2)
                 AnimatedVisibility(
                     visible = state.isControlsDrawerOpen,
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut()
                 ) {
                     ProControlsDrawer(
-                        mode = state.mode,
                         activeTab = state.activePanelTab,
                         enhancements = state.enhancements,
                         proSettings = state.proSettings,
@@ -617,7 +617,6 @@ fun CameraScreen(
                     )
                 }
 
-                // Camera Mode Carousel
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -649,7 +648,6 @@ fun CameraScreen(
                     }
                 }
 
-                // Main Shutter Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -657,7 +655,6 @@ fun CameraScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Last Photo Gallery Thumbnail
                     val lastItem = state.recentMedia.firstOrNull()
                     Box(
                         modifier = Modifier
@@ -668,23 +665,24 @@ fun CameraScreen(
                             .clickable { viewModel.setGalleryOpen(true, lastItem) },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (lastItem != null) {
+                        if (lastItem != null && !lastItem.isRawDng) {
                             AsyncImage(
                                 model = lastItem.uri,
                                 contentDescription = "المعرض",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
+                        } else if (lastItem?.isRawDng == true) {
+                            Text("DNG", color = LumaColors.GoldAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
                         } else {
                             Icon(Icons.Rounded.CameraAlt, contentDescription = "المعرض", tint = Color.White.copy(alpha = 0.7f))
                         }
                     }
 
-                    // Shutter Button
                     val innerColor by animateColorAsState(
                         targetValue = when {
                             state.mode == CameraMode.VIDEO -> LumaColors.RecordRed
-                            state.mode == CameraMode.AI_AUTO && state.enhancements.aiAutoEnabled -> Color.White
+                            state.preferences.captureRawDng -> LumaColors.GoldAccent
                             state.mode == CameraMode.NIGHT -> Color(0xFF818CF8)
                             else -> Color.White
                         },
@@ -700,7 +698,7 @@ fun CameraScreen(
                                 shape = CircleShape
                             )
                             .clickable(enabled = !state.isCapturing) {
-                                viewModel.triggerCapture(hasAudioPermission)
+                                viewModel.triggerCapture(hasAudioPermission, lifecycleOwner, previewView)
                             }
                             .padding(6.dp),
                         contentAlignment = Alignment.Center
@@ -722,7 +720,6 @@ fun CameraScreen(
                         }
                     }
 
-                    // Switch Front/Back OR Pause Video
                     if (state.mode == CameraMode.VIDEO && state.isRecordingVideo) {
                         Box(
                             modifier = Modifier
@@ -762,7 +759,6 @@ fun CameraScreen(
             }
         }
 
-        // 6. Full-screen Settings Modal
         AnimatedVisibility(visible = state.isSettingsOpen, enter = fadeIn(), exit = fadeOut()) {
             SettingsSheet(
                 preferences = state.preferences,
@@ -774,13 +770,12 @@ fun CameraScreen(
             )
         }
 
-        // 7. Full-screen Gallery Inspector Modal
         AnimatedVisibility(visible = state.isGalleryOpen, enter = fadeIn(), exit = fadeOut()) {
             GalleryInspectorScreen(
                 items = state.recentMedia,
                 selectedItem = state.selectedGalleryItem,
                 onSelectItem = { viewModel.selectGalleryItem(it) },
-                onReEnhance = { viewModel.reEnhancePhoto(it) },
+                onReGradePreset = { item, presetId -> viewModel.reGradePhotoWithPreset(item, presetId) },
                 onDelete = { viewModel.deleteGalleryItem(it) },
                 onClose = { viewModel.setGalleryOpen(false) }
             )
@@ -821,7 +816,8 @@ private fun TopTextChip(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (active) LumaColors.GoldAccent.copy(alpha = 0.22f) else Color(0x660A0D14))
+            .background(if (active) LumaColors.GoldAccent.copy(alpha = 0.28f) else Color(0x660A0D14))
+            .border(0.75.dp, if (active) LumaColors.GoldAccent else Color.Transparent, RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -834,7 +830,7 @@ private fun TopTextChip(
             text = text,
             color = if (active) LumaColors.GoldAccent else Color.White,
             fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -870,15 +866,15 @@ private fun PermissionRequestView(onGrantClick: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(18.dp))
         Text(
-            text = "مرحباً بك في LumaAI كاميرا برو",
+            text = "LumaAI Cinema Pro",
             color = Color.White,
-            fontSize = 20.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "للاستفادة من أقصى دقة للكاميرا والذكاء الاصطناعي المباشر، يرجى السماح بالوصول إلى الكاميرا والميكروفون.",
+            text = "تصوير سينمائي بأعلى دقة + أفلام لايكا وكوداك وRAW DNG. يرجى السماح بصلاحية الكاميرا والميكروفون.",
             color = LumaColors.TextSecondary,
             fontSize = 13.sp,
             textAlign = TextAlign.Center

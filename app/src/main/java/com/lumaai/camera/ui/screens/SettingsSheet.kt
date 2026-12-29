@@ -62,8 +62,8 @@ fun SettingsSheet(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("إعدادات الكاميرا المتقدمة", color = LumaColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("تحكم كامل بالدقة، التنسيق، والأدوات الذكية", color = LumaColors.TextSecondary, fontSize = 12.sp)
+                Text("إعدادات LumaAI Cinema Pro", color = LumaColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("الدقة الأصلية، RAW DNG، التثبيت البصري OIS، وتشخيص العدسة", color = LumaColors.TextSecondary, fontSize = 11.sp)
             }
             IconButton(onClick = onClose) {
                 Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = LumaColors.TextPrimary)
@@ -78,8 +78,15 @@ fun SettingsSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Section 1: Resolution & Quality
-            SettingsCard("الدقة وجودة الصور") {
+            SettingsCard("الدقة والجودة الأصلية (RAW / JPEG)") {
+                SettingToggleRow(
+                    title = "التصوير الخام الحقيقي (RAW / Adobe DNG)",
+                    subtitle = if (capabilities.supportsRaw) "مدعوم على هاتفك! يحفظ بيانات الحساس الخام في DCIM/LumaAI RAW" else "غير مدعوم على هذه العدسة",
+                    checked = preferences.captureRawDng
+                ) { v -> onUpdatePrefs(false) { it.copy(captureRawDng = v && capabilities.supportsRaw) } }
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 8.dp))
+
                 if (capabilities.supportedPhotoSizes.isNotEmpty()) {
                     Text("دقة الالتقاط (اختر الأولى لأعلى ميجابيكسل)", color = LumaColors.TextSecondary, fontSize = 11.sp)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -109,19 +116,18 @@ fun SettingsSheet(
 
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 8.dp))
                 SettingToggleRow(
-                    title = "حفظ النسخة الأصلية مع المحسنة",
-                    subtitle = "يحفظ لقطتين للمقارنة (أصلية + AI)",
+                    title = "حفظ النسخة الأصلية مع السينمائية",
+                    subtitle = "يحفظ لقطتين للمقارنة (أصلية نقية + محمّضة)",
                     checked = preferences.saveOriginalCopy
                 ) { v -> onUpdatePrefs(false) { it.copy(saveOriginalCopy = v) } }
                 SettingToggleRow(
-                    title = "تفعيل إضافات الهاردوير (Extensions)",
-                    subtitle = "يستخدم HDR/Night/Bokeh الأصلي من مصنع الهاتف إن توفر",
+                    title = "إضافات الهاردوير (HDR / Night / Bokeh)",
+                    subtitle = "يستخدم معالج الكاميرا الأصلي في هاتفك عند توفره",
                     checked = preferences.preferHardwareExtensions
                 ) { v -> onUpdatePrefs(true) { it.copy(preferHardwareExtensions = v) } }
             }
 
-            // Section 2: Video
-            SettingsCard("إعدادات الفيديو") {
+            SettingsCard("الفيديو") {
                 VideoQualityMode.entries.forEach { vq ->
                     SelectionRow(
                         label = vq.titleAr,
@@ -137,9 +143,8 @@ fun SettingsSheet(
                 ) { v -> onUpdatePrefs(true) { it.copy(videoStabilization = v) } }
             }
 
-            // Section 3: Viewfinder Overlays
-            SettingsCard("أدوات شاشة التصوير") {
-                Text("نوع شبكة التكوين", color = LumaColors.TextSecondary, fontSize = 11.sp)
+            SettingsCard("شاشة التصوير") {
+                Text("شبكة التكوين", color = LumaColors.TextSecondary, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GridType.entries.forEach { grid ->
@@ -164,49 +169,48 @@ fun SettingsSheet(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                SettingToggleRow("رسم الإضاءة المباشر (Histogram)", "مخطط سطوع حقيقي أثناء التصوير", preferences.showHistogram) { v ->
+                SettingToggleRow("مخطط الإضاءة المباشر (Histogram)", "لمنع حرق الإضاءات العالية", preferences.showHistogram) { v ->
                     onUpdatePrefs(false) { it.copy(showHistogram = v) }
                 }
-                SettingToggleRow("ميزان الأفق (Leveler)", "يتحول للأخضر عند توازن الهاتف تماماً", preferences.showLeveler) { v ->
+                SettingToggleRow("ميزان الأفق (Leveler)", "يتحول للأخضر عند استقامة الكادر", preferences.showLeveler) { v ->
                     onUpdatePrefs(false) { it.copy(showLeveler = v) }
                 }
-                SettingToggleRow("إطارات رصد الوجوه (AI Face Boxes)", "عرض زوايا تتبع الوجه والابتسامة", preferences.showFaceBoxes) { v ->
+                SettingToggleRow("مربعات تتبع الوجوه", "إظهار/إخفاء زوايا الوجوه على الشاشة", preferences.showFaceBoxes) { v ->
                     onUpdatePrefs(false) { it.copy(showFaceBoxes = v) }
                 }
-                SettingToggleRow("شريط نصائح الذكاء الاصطناعي", "عرض حالة المشهد والاقتراح الذكي", preferences.showAiTipBanner) { v ->
+                SettingToggleRow("شريط نصائح المخرج الذكي", "يقترح أفضل فيلم وضبط تعريض", preferences.showAiTipBanner) { v ->
                     onUpdatePrefs(false) { it.copy(showAiTipBanner = v) }
                 }
             }
 
-            // Section 4: Capture Behavior
             SettingsCard("التحكم والتصوير") {
                 SettingToggleRow("التصوير بزر الصوت", "استخدم أزرار رفع/خفض الصوت لالتقاط الصور", preferences.volumeKeyShutter) { v ->
                     onUpdatePrefs(false) { it.copy(volumeKeyShutter = v) }
                 }
-                SettingToggleRow("عكس صورة السيلفي تلقائياً", "حفظ الكاميرا الأمامية كما تراها في الشاشة", preferences.mirrorFrontCamera) { v ->
+                SettingToggleRow("عكس صورة السيلفي", "حفظ الكاميرا الأمامية كما تراها", preferences.mirrorFrontCamera) { v ->
                     onUpdatePrefs(false) { it.copy(mirrorFrontCamera = v) }
                 }
-                SettingToggleRow("فلاش الشاشة للسيلفي الليلي", "إضاءة بيضاء دافئة مؤقتة للشاشة عند التصوير الأمامي", preferences.frontScreenFlash) { v ->
+                SettingToggleRow("فلاش الشاشة للسيلفي الليلي", "إضاءة دافئة ناعمة مؤقتة", preferences.frontScreenFlash) { v ->
                     onUpdatePrefs(false) { it.copy(frontScreenFlash = v) }
                 }
-                SettingToggleRow("صوت الغالق", "تشغيل صوت الكاميرا عند الالتقاط", preferences.shutterSoundEnabled) { v ->
+                SettingToggleRow("صوت الغالق", "تشغيل صوت الالتقاط", preferences.shutterSoundEnabled) { v ->
                     onUpdatePrefs(false) { it.copy(shutterSoundEnabled = v) }
                 }
-                SettingToggleRow("اهتزاز خفيف (Haptics)", "تأكيد لمسي عند التقاط الصور", preferences.hapticsEnabled) { v ->
+                SettingToggleRow("اهتزاز لمسي (Haptics)", "تأكيد خفيف عند الضغط", preferences.hapticsEnabled) { v ->
                     onUpdatePrefs(false) { it.copy(hapticsEnabled = v) }
                 }
             }
 
-            // Section 5: Hardware Diagnostics Card
-            SettingsCard("قدرات كاميرا هاتفك (تشخيص الهاردوير)") {
+            SettingsCard("تشخيص هاردوير الكاميرا (Poco F5 Pro / Android)") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Memory, contentDescription = null, tint = LumaColors.CyanAccent, modifier = Modifier.size(18.dp))
                     Text("Camera ID: ${capabilities.cameraId} • ${capabilities.hardwareLevel}", color = LumaColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                DiagLine("أقصى دقة للحساس", capabilities.maxPhotoSize?.let { "${it.width}×${it.height} (${String.format("%.1f", capabilities.maxMegapixels)} MP)" } ?: "—")
+                DiagLine("أقصى دقة متاحة لـ CameraX", capabilities.maxPhotoSize?.let { "${it.width}×${it.height} (${String.format("%.1f", capabilities.maxMegapixels)} MP)" } ?: "—")
+                DiagLine("التثبيت البصري الحقيقي (OIS)", if (capabilities.supportsOis) "مدعوم ومفعّل ✓" else "غير متوفر")
+                DiagLine("التصوير الخام (RAW / DNG)", if (capabilities.supportsRaw) "مدعوم ✓" else "غير مدعوم")
                 DiagLine("مدى ISO الفعلي", "${capabilities.isoRange.first} – ${capabilities.isoRange.last}")
-                DiagLine("دعم RAW", if (capabilities.supportsRaw) "مدعوم" else "غير مدعوم")
                 DiagLine("التكبير (Zoom)", "${String.format("%.1f", capabilities.minZoom)}x – ${String.format("%.1f", capabilities.maxZoom)}x")
                 DiagLine("إضافات مصنع الهاتف", buildList {
                     if (capabilities.supportsHdrExtension) add("HDR")
@@ -214,7 +218,7 @@ fun SettingsSheet(
                     if (capabilities.supportsBokehExtension) add("Bokeh")
                     if (capabilities.supportsFaceRetouchExtension) add("Retouch")
                     if (capabilities.supportsAutoExtension) add("Auto")
-                }.ifEmpty { listOf("معالجة LumaAI البرمجية نشطة") }.joinToString(" • "))
+                }.ifEmpty { listOf("Camera2 HQ + Linear Filmic Grade") }.joinToString(" • "))
             }
 
             Spacer(modifier = Modifier.height(24.dp))

@@ -4,7 +4,6 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaActionSound
-import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -14,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.lumaai.camera.camera.CameraControllerManager
+import com.lumaai.camera.camera.RawCaptureManager
 import com.lumaai.camera.data.AiAnalysisState
 import com.lumaai.camera.data.AspectRatioMode
 import com.lumaai.camera.data.CameraMode
@@ -22,13 +22,13 @@ import com.lumaai.camera.data.DeviceCameraCapabilities
 import com.lumaai.camera.data.EnhancementSettings
 import com.lumaai.camera.data.FlashMode
 import com.lumaai.camera.data.GridType
+import com.lumaai.camera.data.LutPresets
 import com.lumaai.camera.data.PanelTab
 import com.lumaai.camera.data.ProManualSettings
 import com.lumaai.camera.data.SettingsRepository
 import com.lumaai.camera.data.UserPreferences
 import com.lumaai.camera.processing.EffectiveRecipe
 import com.lumaai.camera.processing.ImageEnhancer
-import com.lumaai.camera.processing.MultiFrameMerger
 import com.lumaai.camera.util.HorizonSensorManager
 import com.lumaai.camera.util.MediaStorageHelper
 import kotlinx.coroutines.Dispatchers
@@ -43,11 +43,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class CameraUiState(
-    val mode: CameraMode = CameraMode.AI_AUTO,
+    val mode: CameraMode = CameraMode.CINEMA,
     val useFrontCamera: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
     val aspectRatio: AspectRatioMode = AspectRatioMode.RATIO_4_3,
-    val timerSeconds: Int = 0, // 0, 3, 5, 10
+    val timerSeconds: Int = 0,
     val countdownRemaining: Int = 0,
     val isCapturing: Boolean = false,
     val captureStatusAr: String? = null,
@@ -59,10 +59,10 @@ data class CameraUiState(
     val zoomRatio: Float = 1f,
     val minZoom: Float = 1f,
     val maxZoom: Float = 8f,
-    val exposureCompNormalized: Float = 0f,
+    val exposureEvStops: Float = -0.3f,
     val rollAngleDeg: Float = 0f,
     val isControlsDrawerOpen: Boolean = false,
-    val activePanelTab: PanelTab = PanelTab.AI_ENGINE,
+    val activePanelTab: PanelTab = PanelTab.FILTERS,
     val isSettingsOpen: Boolean = false,
     val isGalleryOpen: Boolean = false,
     val compareOriginalLive: Boolean = false,
@@ -76,7 +76,7 @@ data class CameraUiState(
     val toastMessage: String? = null
 ) {
     val activeRecipe: EffectiveRecipe
-        get() = ImageEnhancer.resolveRecipe(mode, enhancements, aiState)
+        get() = ImageEnhancer.resolveRecipe(mode, enhancements)
 }
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
@@ -92,15 +92,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     val cameraManager = CameraControllerManager(
         context = application,
-        onAiAnalysis = { ai ->
-            _uiState.update { it.copy(aiState = ai) }
-        },
-        onCapabilitiesUpdated = { caps ->
-            _uiState.update { it.copy(capabilities = caps) }
-        },
-        onZoomStateChanged = { cur, min, max ->
-            _uiState.update { it.copy(zoomRatio = cur, minZoom = min, maxZoom = max) }
-        },
+        onAiAnalysis = { ai -> _uiState.update { it.copy(aiState = ai) } },
+        onCapabilitiesUpdated = { caps -> _uiState.update { it.copy(capabilities = caps) } },
+        onZoomStateChanged = { cur, min, max -> _uiState.update { it.copy(zoomRatio = cur, minZoom = min, maxZoom = max) } },
         onErrorMessage = { msg -> showToast(msg) }
     )
 
@@ -115,7 +109,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val prefs = repo.userPreferences.first()
             val enh = repo.savedEnhancements.first()
-            _uiState.update { it.copy(preferences = prefs, enhancements = enh) }
+            _uiState.update {
+                it.copy(
+                    preferences = prefs,
+                    enhancements = enh,
+                    exposureEvStops = enh.cinemaMeterBiasEv
+                )
+            }
         }
         refreshGallery()
     }
@@ -134,7 +134,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 aspectRatioMode = state.aspectRatio,
                 flashMode = state.flashMode,
                 proSettings = state.proSettings,
-                prefs = state.preferences
+                prefs = state.preferences,
+                cinemaMeterBiasEv = state.enhancements.cinemaMeterBiasEv
             )
         }
     }
@@ -142,17 +143,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun setMode(mode: CameraMode, lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (_uiState.value.isRecordingVideo) return
         _uiState.update {
-            val nextEnh = when (mode) {
-                CameraMode.NIGHT -> it.enhancements.copy(multiFrameCount = if (it.enhancements.multiFrameCount < 3) 3 else it.enhancements.multiFrameCount)
-                CameraMode.AI_AUTO -> it.enhancements.copy(aiAutoEnabled = true)
-                else -> it.enhancements
+            val nextPreset = when {
+                mode == CameraMode.NIGHT && it.enhancements.presetId == "clean_native" -> "cinestill_800t"
+                mode == CameraMode.PORTRAIT && it.enhancements.presetId == "leica_auth" -> "kodak_portra"
+                else -> it.enhancements.presetId
             }
             it.copy(
                 mode = mode,
-                enhancements = nextEnh,
+                enhancements = it.enhancements.copy(presetId = nextPreset),
+                exposureEvStops = if (mode == CameraMode.PHOTO) 0f else it.enhancements.cinemaMeterBiasEv,
                 activePanelTab = when (mode) {
                     CameraMode.PRO -> PanelTab.MANUAL
-                    CameraMode.PORTRAIT -> PanelTab.AI_ENGINE
+                    CameraMode.CINEMA -> PanelTab.FILTERS
                     else -> it.activePanelTab
                 }
             )
@@ -181,11 +183,26 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun cycleAspectRatio(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         val next = when (_uiState.value.aspectRatio) {
             AspectRatioMode.RATIO_4_3 -> AspectRatioMode.RATIO_16_9
-            AspectRatioMode.RATIO_16_9 -> AspectRatioMode.RATIO_1_1
+            AspectRatioMode.RATIO_16_9 -> AspectRatioMode.RATIO_239_1
+            AspectRatioMode.RATIO_239_1 -> AspectRatioMode.RATIO_1_1
             AspectRatioMode.RATIO_1_1 -> AspectRatioMode.RATIO_4_3
         }
         _uiState.update { it.copy(aspectRatio = next) }
-        bindCamera(lifecycleOwner, previewView)
+        showToast("نسبة الأبعاد: ${next.titleAr}")
+        if (next == AspectRatioMode.RATIO_16_9 && _uiState.value.mode == CameraMode.VIDEO) {
+            bindCamera(lifecycleOwner, previewView)
+        }
+    }
+
+    fun toggleRawDng() {
+        val caps = _uiState.value.capabilities
+        if (!caps.supportsRaw && !_uiState.value.preferences.captureRawDng) {
+            showToast("العدسة الحالية لا تدعم التصوير الخام DNG")
+            return
+        }
+        val next = !_uiState.value.preferences.captureRawDng
+        updatePreferences { it.copy(captureRawDng = next) }
+        showToast(if (next) "تم تفعيل RAW DNG (خام احترافي)" else "تم إيقاف RAW DNG")
     }
 
     fun cycleTimer() {
@@ -199,22 +216,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         showToast(if (next == 0) "المؤقت: إيقاف" else "المؤقت: $next ثوانٍ")
     }
 
-    fun toggleAiAuto() {
-        updateEnhancements { it.copy(aiAutoEnabled = !it.aiAutoEnabled) }
-        val enabled = _uiState.value.enhancements.aiAutoEnabled
-        showToast(if (enabled) "تم تفعيل الذكاء الاصطناعي المباشر" else "تم إيقاف التحسين التلقائي")
-    }
-
     fun setZoom(ratio: Float) {
         val s = _uiState.value
         val clamped = ratio.coerceIn(s.minZoom, s.maxZoom)
         cameraManager.setZoomRatio(clamped)
     }
 
-    fun setExposureComp(normalized: Float) {
-        val clamped = normalized.coerceIn(-1f, 1f)
-        _uiState.update { it.copy(exposureCompNormalized = clamped) }
-        cameraManager.setExposureCompensation(clamped)
+    fun setExposureEv(evStops: Float) {
+        val clamped = evStops.coerceIn(-2f, 2f)
+        _uiState.update { it.copy(exposureEvStops = clamped) }
+        cameraManager.setExposureEv(clamped)
     }
 
     fun focusAtPoint(previewView: PreviewView, x: Float, y: Float) {
@@ -255,25 +266,30 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val updated = transform(_uiState.value.enhancements)
         _uiState.update { it.copy(enhancements = updated) }
         viewModelScope.launch { repo.saveEnhancements(updated) }
+        cameraManager.setExposureEv(updated.cinemaMeterBiasEv)
     }
 
     fun resetToneAdjustments() {
         updateEnhancements {
             it.copy(
-                presetId = "natural",
+                presetId = "clean_native",
                 presetIntensity = 0.85f,
+                filmContrast = 0f,
+                highlightProtection = 0.25f,
+                blackPoint = 0f,
+                halation = 0f,
+                filmGrain = 0f,
+                luminanceClarity = 0f,
                 exposure = 0f,
-                contrast = 0f,
                 saturation = 0f,
                 vibrance = 0f,
                 warmth = 0f,
                 tint = 0f,
-                highlights = 0f,
-                shadows = 0f,
-                vignette = 0f
+                vignette = 0f,
+                cinemaMeterBiasEv = -0.3f
             )
         }
-        showToast("تم إعادة ضبط الألوان والإضاءة")
+        showToast("تم إعادة الضبط إلى الصورة النقية الأصلية")
     }
 
     fun updateProSettings(transform: (ProManualSettings) -> ProManualSettings) {
@@ -304,7 +320,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         showToast("الشبكة: ${next.titleAr}")
     }
 
-    fun triggerCapture(hasAudioPermission: Boolean) {
+    fun triggerCapture(
+        hasAudioPermission: Boolean,
+        lifecycleOwner: LifecycleOwner? = null,
+        previewView: PreviewView? = null
+    ) {
         val state = _uiState.value
         if (state.mode == CameraMode.VIDEO) {
             if (state.isRecordingVideo) {
@@ -340,7 +360,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _uiState.update { it.copy(countdownRemaining = 0) }
             }
-            executePhotoCapture()
+            executePhotoCapture(lifecycleOwner, previewView)
         }
     }
 
@@ -350,14 +370,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isVideoPaused = !paused) }
     }
 
-    private suspend fun executePhotoCapture() {
+    private suspend fun executePhotoCapture(
+        lifecycleOwner: LifecycleOwner?,
+        previewView: PreviewView?
+    ) {
         val state = _uiState.value
-        val frameCount = if (state.mode == CameraMode.NIGHT) {
-            state.enhancements.multiFrameCount.coerceAtLeast(3)
-        } else {
-            state.enhancements.multiFrameCount
-        }.coerceIn(1, 5)
-
         val useFrontScreenFlash = state.useFrontCamera &&
             state.preferences.frontScreenFlash &&
             (state.flashMode == FlashMode.ON || (state.flashMode == FlashMode.AUTO && state.aiState.avgLuminance < 0.25f))
@@ -366,87 +383,93 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 isCapturing = true,
                 isFrontFlashScreenActive = useFrontScreenFlash,
-                captureStatusAr = if (frameCount > 1) "جاري التقاط $frameCount إطارات..." else "جاري الالتقاط..."
+                captureStatusAr = if (state.preferences.captureRawDng) "جاري التقاط RAW DNG خام..." else "جاري الالتقاط..."
             )
         }
 
-        if (useFrontScreenFlash) delay(160L)
+        if (useFrontScreenFlash) delay(150L)
 
         try {
-            val frames = mutableListOf<Bitmap>()
-            val mirrorFront = state.useFrontCamera && state.preferences.mirrorFrontCamera
-
-            for (i in 0 until frameCount) {
-                if (frameCount > 1) {
-                    _uiState.update { it.copy(captureStatusAr = "إطار ${i + 1} من $frameCount...") }
-                }
-                if (state.preferences.shutterSoundEnabled && i == 0) {
+            // Genuine Camera2 RAW_SENSOR -> .DNG mode
+            if (state.preferences.captureRawDng && state.capabilities.supportsRaw && !state.useFrontCamera) {
+                if (state.preferences.shutterSoundEnabled) {
                     runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
                 }
-                if (i == 0) {
-                    vibrateLight()
-                    _uiState.update { it.copy(isShutterFlashing = true) }
-                    viewModelScope.launch {
-                        delay(110L)
-                        _uiState.update { it.copy(isShutterFlashing = false) }
-                    }
+                vibrateLight()
+                _uiState.update { it.copy(isShutterFlashing = true) }
+                viewModelScope.launch {
+                    delay(110L)
+                    _uiState.update { it.copy(isShutterFlashing = false) }
                 }
-                val raw = cameraManager.captureFrameBitmap()
-                val oriented = withContext(Dispatchers.Default) {
-                    MediaStorageHelper.rotateAndMirrorBitmap(raw.bitmap, raw.rotationDegrees, mirrorFront)
+
+                cameraManager.unbindAllForRawCapture()
+                delay(120L)
+                val rawItem = RawCaptureManager.captureDng(
+                    context = getApplication(),
+                    cameraId = state.capabilities.cameraId,
+                    proSettings = state.proSettings
+                )
+                if (lifecycleOwner != null && previewView != null) {
+                    bindCamera(lifecycleOwner, previewView)
                 }
-                frames += oriented
+                _uiState.update {
+                    it.copy(
+                        recentMedia = listOf(rawItem) + it.recentMedia.take(29),
+                        selectedGalleryItem = rawItem
+                    )
+                }
+                showToast("تم حفظ RAW DNG (${rawItem.width}×${rawItem.height} • خام حقيقي!)")
+                return
             }
 
-            _uiState.update { it.copy(isFrontFlashScreenActive = false, captureStatusAr = "جاري المعالجة بالذكاء الاصطناعي...") }
+            if (state.preferences.shutterSoundEnabled) {
+                runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
+            }
+            vibrateLight()
+            _uiState.update { it.copy(isShutterFlashing = true) }
+            viewModelScope.launch {
+                delay(100L)
+                _uiState.update { it.copy(isShutterFlashing = false) }
+            }
 
+            val raw = cameraManager.captureFrameBitmap()
+            val mirrorFront = state.useFrontCamera && state.preferences.mirrorFrontCamera
             val recipe = state.activeRecipe
-            val faces = state.aiState.faces
+            val ratio = state.aspectRatio
             val format = state.preferences.outputFormat
             val saveOrig = state.preferences.saveOriginalCopy
 
+            _uiState.update {
+                it.copy(
+                    isFrontFlashScreenActive = false,
+                    captureStatusAr = if (recipe.isPurePassthrough) "جاري الحفظ بأقصى دقة..." else "جاري التحميض السينمائي (${recipe.presetNameAr})..."
+                )
+            }
+
             val savedItem = withContext(Dispatchers.Default) {
-                val merged = if (frames.size > 1) {
-                    val m = MultiFrameMerger.mergeFrames(frames)
-                    frames.forEach { if (it !== m) it.recycle() }
-                    m
-                } else {
-                    frames.first()
-                }
+                val oriented = MediaStorageHelper.rotateAndMirrorBitmap(raw.bitmap, raw.rotationDegrees, mirrorFront)
 
-                // Crop if user chose 1:1 square
-                val cropped = if (state.aspectRatio == AspectRatioMode.RATIO_1_1 && merged.width != merged.height) {
-                    val side = minOf(merged.width, merged.height)
-                    val x = (merged.width - side) / 2
-                    val y = (merged.height - side) / 2
-                    val c = Bitmap.createBitmap(merged, x, y, side, side)
-                    merged.recycle()
-                    c
-                } else {
-                    merged
-                }
-
-                if (saveOrig) {
+                if (saveOrig && !recipe.isPurePassthrough) {
                     MediaStorageHelper.saveBitmapToGallery(
                         context = getApplication(),
-                        bitmap = cropped,
+                        bitmap = oriented,
                         format = format,
                         appliedSummaryAr = "أصل خام بدون تعديل",
                         suffix = "ORIG"
                     )
                 }
 
-                val enhanced = ImageEnhancer.enhanceBitmap(cropped, recipe, faces)
-                if (enhanced !== cropped) cropped.recycle()
+                val graded = ImageEnhancer.enhanceBitmap(oriented, recipe, ratio)
+                if (graded !== oriented) oriented.recycle()
 
                 val saved = MediaStorageHelper.saveBitmapToGallery(
                     context = getApplication(),
-                    bitmap = enhanced,
+                    bitmap = graded,
                     format = format,
                     appliedSummaryAr = recipe.summaryAr,
-                    suffix = "AI"
+                    suffix = if (recipe.isPurePassthrough) "PURE" else "CINE"
                 )
-                enhanced.recycle()
+                graded.recycle()
                 saved
             }
 
@@ -462,6 +485,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 showToast("تعذر حفظ الصورة في المعرض")
             }
         } catch (e: Exception) {
+            if (lifecycleOwner != null && previewView != null && state.preferences.captureRawDng) {
+                bindCamera(lifecycleOwner, previewView)
+            }
             showToast("فشل الالتقاط: ${e.localizedMessage ?: "حاول مرة أخرى"}")
         } finally {
             _uiState.update {
@@ -476,26 +502,34 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Re-applies current AI Enhancement / Preset recipe onto an already captured photo from the in-app gallery.
+     * Re-grades any gallery photo into a chosen Leica / Cinema film look!
      */
-    fun reEnhancePhoto(item: CapturedMediaItem) {
+    fun reGradePhotoWithPreset(item: CapturedMediaItem, presetId: String) {
+        if (item.isRawDng) {
+            showToast("ملفات DNG تُعدَّل عبر Lightroom أو Snapseed للحفاظ على 16-bit")
+            return
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(captureStatusAr = "جاري إعادة تحسين الصورة...") }
+            val preset = LutPresets.byId(presetId)
+            _uiState.update { it.copy(captureStatusAr = "جاري تحميض الفيلم: ${preset.nameAr}...") }
             val saved = withContext(Dispatchers.IO) {
                 val resolver = getApplication<Application>().contentResolver
                 val src = resolver.openInputStream(item.uri)?.use { BitmapFactory.decodeStream(it) }
                     ?: return@withContext null
-                val recipe = ImageEnhancer.resolveRecipe(_uiState.value.mode, _uiState.value.enhancements, _uiState.value.aiState)
-                val enhanced = ImageEnhancer.enhanceBitmap(src, recipe)
-                if (enhanced !== src) src.recycle()
+                val recipe = ImageEnhancer.resolveRecipe(
+                    mode = CameraMode.CINEMA,
+                    settings = _uiState.value.enhancements.copy(presetId = presetId, presetIntensity = 0.90f)
+                )
+                val graded = ImageEnhancer.enhanceBitmap(src, recipe, AspectRatioMode.RATIO_4_3)
+                if (graded !== src) src.recycle()
                 val res = MediaStorageHelper.saveBitmapToGallery(
                     context = getApplication(),
-                    bitmap = enhanced,
+                    bitmap = graded,
                     format = _uiState.value.preferences.outputFormat,
-                    appliedSummaryAr = "إعادة تحسين • ${recipe.summaryAr}",
-                    suffix = "RE"
+                    appliedSummaryAr = "تحميض • ${recipe.summaryAr}",
+                    suffix = "GRADE"
                 )
-                enhanced.recycle()
+                graded.recycle()
                 res
             }
             _uiState.update { it.copy(captureStatusAr = null) }
@@ -506,9 +540,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         selectedGalleryItem = saved
                     )
                 }
-                showToast("تم حفظ النسخة المحسنة الجديدة!")
+                showToast("تم حفظ نسخة «${preset.nameAr}»!")
             } else {
-                showToast("تعذر إعادة معالجة الصورة")
+                showToast("تعذر معالجة الصورة")
             }
         }
     }
@@ -577,7 +611,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         toastJob?.cancel()
         _uiState.update { it.copy(toastMessage = msg) }
         toastJob = viewModelScope.launch {
-            delay(2300L)
+            delay(2400L)
             _uiState.update { it.copy(toastMessage = null) }
         }
     }

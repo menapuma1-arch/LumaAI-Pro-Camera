@@ -222,7 +222,7 @@ class LiveAiAnalyzer(
         var count = 0
         var minY = 255
         var maxY = 0
-        var prevRowY = 0
+        var prevRowY: Int
 
         val yCap = yBuffer.capacity()
         var y = 0

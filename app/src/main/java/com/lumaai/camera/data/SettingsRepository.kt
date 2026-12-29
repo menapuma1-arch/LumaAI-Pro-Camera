@@ -10,7 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.lumaDataStore by preferencesDataStore(name = "luma_camera_prefs")
+private val Context.lumaDataStore by preferencesDataStore(name = "luma_cinema_v2_prefs")
 
 class SettingsRepository(private val context: Context) {
 
@@ -19,6 +19,7 @@ class SettingsRepository(private val context: Context) {
         val VIDEO_QUALITY = stringPreferencesKey("video_quality")
         val VIDEO_STAB = booleanPreferencesKey("video_stab")
         val RES_INDEX = intPreferencesKey("res_index")
+        val CAPTURE_RAW_DNG = booleanPreferencesKey("capture_raw_dng")
         val GRID_TYPE = stringPreferencesKey("grid_type")
         val SHOW_HISTOGRAM = booleanPreferencesKey("show_histogram")
         val SHOW_LEVELER = booleanPreferencesKey("show_leveler")
@@ -32,15 +33,14 @@ class SettingsRepository(private val context: Context) {
         val FRONT_SCREEN_FLASH = booleanPreferencesKey("front_screen_flash")
         val PREFER_EXTENSIONS = booleanPreferencesKey("prefer_extensions")
 
-        val AI_AUTO = booleanPreferencesKey("ai_auto")
-        val AI_STRENGTH = floatPreferencesKey("ai_strength")
-        val AUTO_HDR = floatPreferencesKey("auto_hdr")
-        val SHARPNESS = floatPreferencesKey("sharpness")
-        val DENOISE = floatPreferencesKey("denoise")
-        val BOKEH = floatPreferencesKey("bokeh")
-        val BEAUTY = floatPreferencesKey("beauty")
-        val MULTI_FRAME = intPreferencesKey("multi_frame")
+        val AI_COACH = booleanPreferencesKey("ai_coach")
         val PRESET_ID = stringPreferencesKey("preset_id")
+        val PRESET_INTENSITY = floatPreferencesKey("preset_intensity")
+        val HIGHLIGHT_PROTECTION = floatPreferencesKey("highlight_protection")
+        val METER_BIAS_EV = floatPreferencesKey("meter_bias_ev")
+        val FILM_GRAIN = floatPreferencesKey("film_grain")
+        val HALATION = floatPreferencesKey("halation")
+        val CLARITY = floatPreferencesKey("clarity")
     }
 
     val userPreferences: Flow<UserPreferences> = context.lumaDataStore.data.map { prefs ->
@@ -51,11 +51,12 @@ class SettingsRepository(private val context: Context) {
                 ?: VideoQualityMode.UHD_4K,
             videoStabilization = prefs[Keys.VIDEO_STAB] ?: true,
             selectedResolutionIndex = prefs[Keys.RES_INDEX] ?: 0,
+            captureRawDng = prefs[Keys.CAPTURE_RAW_DNG] ?: false,
             gridType = prefs[Keys.GRID_TYPE]?.let { runCatching { GridType.valueOf(it) }.getOrNull() }
                 ?: GridType.RULE_OF_THIRDS,
             showHistogram = prefs[Keys.SHOW_HISTOGRAM] ?: true,
             showLeveler = prefs[Keys.SHOW_LEVELER] ?: true,
-            showFaceBoxes = prefs[Keys.SHOW_FACE_BOXES] ?: true,
+            showFaceBoxes = prefs[Keys.SHOW_FACE_BOXES] ?: false,
             showAiTipBanner = prefs[Keys.SHOW_AI_TIP] ?: true,
             shutterSoundEnabled = prefs[Keys.SHUTTER_SOUND] ?: true,
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
@@ -69,15 +70,14 @@ class SettingsRepository(private val context: Context) {
 
     val savedEnhancements: Flow<EnhancementSettings> = context.lumaDataStore.data.map { prefs ->
         EnhancementSettings(
-            aiAutoEnabled = prefs[Keys.AI_AUTO] ?: true,
-            aiStrength = prefs[Keys.AI_STRENGTH] ?: 0.72f,
-            autoHdr = prefs[Keys.AUTO_HDR] ?: 0.55f,
-            superSharpness = prefs[Keys.SHARPNESS] ?: 0.45f,
-            noiseReduction = prefs[Keys.DENOISE] ?: 0.35f,
-            portraitBokeh = prefs[Keys.BOKEH] ?: 0.55f,
-            beautySmooth = prefs[Keys.BEAUTY] ?: 0.25f,
-            multiFrameCount = prefs[Keys.MULTI_FRAME] ?: 1,
-            presetId = prefs[Keys.PRESET_ID] ?: "natural"
+            aiCoachEnabled = prefs[Keys.AI_COACH] ?: true,
+            presetId = prefs[Keys.PRESET_ID] ?: "leica_auth",
+            presetIntensity = prefs[Keys.PRESET_INTENSITY] ?: 0.85f,
+            highlightProtection = prefs[Keys.HIGHLIGHT_PROTECTION] ?: 0.35f,
+            cinemaMeterBiasEv = prefs[Keys.METER_BIAS_EV] ?: -0.3f,
+            filmGrain = prefs[Keys.FILM_GRAIN] ?: 0f,
+            halation = prefs[Keys.HALATION] ?: 0f,
+            luminanceClarity = prefs[Keys.CLARITY] ?: 0f
         )
     }
 
@@ -87,6 +87,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.VIDEO_QUALITY] = p.videoQuality.name
             prefs[Keys.VIDEO_STAB] = p.videoStabilization
             prefs[Keys.RES_INDEX] = p.selectedResolutionIndex
+            prefs[Keys.CAPTURE_RAW_DNG] = p.captureRawDng
             prefs[Keys.GRID_TYPE] = p.gridType.name
             prefs[Keys.SHOW_HISTOGRAM] = p.showHistogram
             prefs[Keys.SHOW_LEVELER] = p.showLeveler
@@ -104,15 +105,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveEnhancements(e: EnhancementSettings) {
         context.lumaDataStore.edit { prefs ->
-            prefs[Keys.AI_AUTO] = e.aiAutoEnabled
-            prefs[Keys.AI_STRENGTH] = e.aiStrength
-            prefs[Keys.AUTO_HDR] = e.autoHdr
-            prefs[Keys.SHARPNESS] = e.superSharpness
-            prefs[Keys.DENOISE] = e.noiseReduction
-            prefs[Keys.BOKEH] = e.portraitBokeh
-            prefs[Keys.BEAUTY] = e.beautySmooth
-            prefs[Keys.MULTI_FRAME] = e.multiFrameCount
+            prefs[Keys.AI_COACH] = e.aiCoachEnabled
             prefs[Keys.PRESET_ID] = e.presetId
+            prefs[Keys.PRESET_INTENSITY] = e.presetIntensity
+            prefs[Keys.HIGHLIGHT_PROTECTION] = e.highlightProtection
+            prefs[Keys.METER_BIAS_EV] = e.cinemaMeterBiasEv
+            prefs[Keys.FILM_GRAIN] = e.filmGrain
+            prefs[Keys.HALATION] = e.halation
+            prefs[Keys.CLARITY] = e.luminanceClarity
         }
     }
 }

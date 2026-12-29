@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -40,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.lumaai.camera.data.CapturedMediaItem
+import com.lumaai.camera.data.LutPresets
 import com.lumaai.camera.data.formatFileSize
 import com.lumaai.camera.ui.theme.LumaColors
 
@@ -48,7 +47,7 @@ fun GalleryInspectorScreen(
     items: List<CapturedMediaItem>,
     selectedItem: CapturedMediaItem?,
     onSelectItem: (CapturedMediaItem) -> Unit,
-    onReEnhance: (CapturedMediaItem) -> Unit,
+    onReGradePreset: (CapturedMediaItem, String) -> Unit,
     onDelete: (CapturedMediaItem) -> Unit,
     onClose: () -> Unit
 ) {
@@ -61,7 +60,6 @@ fun GalleryInspectorScreen(
             .background(Color.Black)
             .safeDrawingPadding()
     ) {
-        // Top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -73,7 +71,7 @@ fun GalleryInspectorScreen(
                 Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("معرض LumaAI Pro", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("معرض LumaAI Cinema", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 if (current != null && current.width > 0) {
                     Text(
                         "${current.width}×${current.height} • ${String.format("%.1f", current.megapixels)} MP • ${formatFileSize(current.fileSizeBytes)}",
@@ -86,7 +84,7 @@ fun GalleryInspectorScreen(
                 Row {
                     IconButton(onClick = {
                         val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "image/*"
+                            type = if (current.isRawDng) "image/x-adobe-dng" else "image/*"
                             putExtra(Intent.EXTRA_STREAM, current.uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
@@ -103,7 +101,6 @@ fun GalleryInspectorScreen(
             }
         }
 
-        // Main preview image
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -111,7 +108,7 @@ fun GalleryInspectorScreen(
                 .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (current != null) {
+            if (current != null && !current.isRawDng) {
                 AsyncImage(
                     model = current.uri,
                     contentDescription = "الصورة الملتقطة",
@@ -120,72 +117,93 @@ fun GalleryInspectorScreen(
                         .clip(RoundedCornerShape(16.dp)),
                     contentScale = ContentScale.Fit
                 )
+            } else if (current?.isRawDng == true) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("RAW DNG", color = LumaColors.GoldAccent, fontSize = 32.sp, fontWeight = FontWeight.Black)
+                    Text("ملف حساس خام 100% محفوظ في DCIM/LumaAI RAW", color = LumaColors.TextSecondary, fontSize = 12.sp)
+                    Text("افتحه في Lightroom أو Snapseed للتحميض الاحترافي", color = LumaColors.TextMuted, fontSize = 11.sp)
+                }
             } else {
                 Text("لا توجد صور ملتقطة بعد", color = LumaColors.TextSecondary, fontSize = 14.sp)
             }
         }
 
-        // Info + Re-Enhance action
-        if (current != null) {
+        // One-tap film re-grade strip
+        if (current != null && !current.isRawDng) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (current.appliedSummaryAr.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "المعالجة: ${current.appliedSummaryAr}",
-                            color = LumaColors.AiEmerald,
-                            fontSize = 11.sp
-                        )
-                    }
+                    Text("الحالة: ${current.appliedSummaryAr}", color = LumaColors.AiEmerald, fontSize = 11.sp)
                 }
-                Button(
-                    onClick = { onReEnhance(current) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = LumaColors.GoldAccent, contentColor = Color.Black),
-                    shape = RoundedCornerShape(14.dp)
+                Text("تحميض فوري بنمط فيلم آخر (يحفظ نسخة جديدة):", color = LumaColors.TextSecondary, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text("إعادة تحسين وحفظ بإعدادات الذكاء الحالية", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    LutPresets.ALL.filterNot { it.isPurePassthrough }.forEach { preset ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(preset.accentHex).copy(alpha = 0.16f))
+                                .border(0.75.dp, Color(preset.accentHex).copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                .clickable { onReGradePreset(current, preset.id) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(preset.accentHex))
+                            )
+                            Text(preset.nameAr, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
 
-        // Thumbnail strip
         if (items.size > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items.forEach { item ->
                     val sel = item.uri == current?.uri
-                    AsyncImage(
-                        model = item.uri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(54.dp)
                             .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1A1D24))
                             .border(
                                 width = if (sel) 2.dp else 0.75.dp,
                                 color = if (sel) LumaColors.GoldAccent else Color.White.copy(alpha = 0.25f),
                                 shape = RoundedCornerShape(10.dp)
                             )
-                            .clickable { onSelectItem(item) }
-                    )
+                            .clickable { onSelectItem(item) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (item.isRawDng) {
+                            Text("DNG", color = LumaColors.GoldAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        } else {
+                            AsyncImage(
+                                model = item.uri,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
                 }
             }
         }

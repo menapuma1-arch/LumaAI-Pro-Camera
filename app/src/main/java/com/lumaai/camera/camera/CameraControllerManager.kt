@@ -47,6 +47,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.lumaai.camera.ai.LiveAiAnalyzer
 import com.lumaai.camera.data.AiAnalysisState
 import com.lumaai.camera.data.AspectRatioMode
+import com.lumaai.camera.data.CameraLensOption
 import com.lumaai.camera.data.CameraMode
 import com.lumaai.camera.data.DeviceCameraCapabilities
 import com.lumaai.camera.data.FlashMode
@@ -70,12 +71,13 @@ data class RawCapturedFrame(
 )
 
 /**
- * High-resolution CameraX + Camera2 Interop + Vendor Extensions controller.
- * - Selects maximum supported sensor resolution automatically
- * - Applies real Camera2 manual ISO, shutter speed, focus distance, white balance, edge & NR modes
- * - Activates hardware vendor Extensions (HDR / Night / Bokeh / Face Retouch) when supported
- * - Captures single or multi-frame bursts as decoded Bitmaps for DSP/AI enhancement
- * - Supports 4K/1080p/720p video recording with stabilization and pause/resume
+ * Cinema-grade CameraX + Camera2 Interop + Hardware Extensions controller.
+ * Optimized for Poco F5 Pro (OV64B 64MP OIS) and flagship Android sensors:
+ * - Forces Optical Image Stabilization (OIS) ON for tack-sharp handheld shots
+ * - Enables TONEMAP_MODE_HIGH_QUALITY, SHADING_MODE_HIGH_QUALITY, EDGE_MODE_HIGH_QUALITY, NR_HIGH_QUALITY
+ * - Uses native hardware HDR / Night / Bokeh Extensions when supported (ZERO unaligned fake CPU burst soup!)
+ * - Supports cinema highlight-protection AE metering bias (-0.3 EV default)
+ * - Exposes full Camera2 manual controls + real RAW/DNG handoff
  */
 class CameraControllerManager(
     private val context: Context,
@@ -101,7 +103,9 @@ class CameraControllerManager(
     var isFrontLens: Boolean = false
         private set
 
-    private var currentCapabilities = DeviceCameraCapabilities()
+    @Volatile
+    var currentCapabilities: DeviceCameraCapabilities = DeviceCameraCapabilities()
+        private set
 
     suspend fun bindCamera(
         lifecycleOwner: LifecycleOwner,
@@ -111,7 +115,8 @@ class CameraControllerManager(
         aspectRatioMode: AspectRatioMode,
         flashMode: FlashMode,
         proSettings: ProManualSettings,
-        prefs: UserPreferences
+        prefs: UserPreferences,
+        cinemaMeterBiasEv: Float
     ) {
         isFrontLens = useFrontCamera
         val provider = cameraProvider ?: getCameraProvider().also { cameraProvider = it }
@@ -125,18 +130,17 @@ class CameraControllerManager(
             CameraSelector.DEFAULT_BACK_CAMERA
         }
 
-        // Inspect real device hardware capabilities first
         val caps = queryCapabilities(provider, extMgr, baseSelector)
         currentCapabilities = caps
         onCapabilitiesUpdated(caps)
 
-        // Pick hardware Extension if supported and enabled (disabled in PRO manual mode so Camera2 controls work cleanly)
+        // Leverage device OEM's real hardware HDR / Night / Bokeh Extensions when available!
         val desiredExtension = when {
             !prefs.preferHardwareExtensions || mode == CameraMode.PRO || mode == CameraMode.VIDEO -> ExtensionMode.NONE
             mode == CameraMode.NIGHT && caps.supportsNightExtension -> ExtensionMode.NIGHT
             mode == CameraMode.PORTRAIT && caps.supportsBokehExtension -> ExtensionMode.BOKEH
-            mode == CameraMode.AI_AUTO && caps.supportsHdrExtension -> ExtensionMode.HDR
-            mode == CameraMode.AI_AUTO && caps.supportsAutoExtension -> ExtensionMode.AUTO
+            (mode == CameraMode.CINEMA || mode == CameraMode.PHOTO) && caps.supportsHdrExtension -> ExtensionMode.HDR
+            mode == CameraMode.CINEMA && caps.supportsAutoExtension -> ExtensionMode.AUTO
             else -> ExtensionMode.NONE
         }
 
@@ -147,28 +151,28 @@ class CameraControllerManager(
             baseSelector
         }
 
-        val camAspectRatio = when (aspectRatioMode) {
-            AspectRatioMode.RATIO_16_9 -> AspectRatio.RATIO_16_9
-            else -> AspectRatio.RATIO_4_3 // 4:3 gives maximum full sensor megapixels
+        // Capture full 4:3 sensor resolution (then cleanly crop if 2.39:1 / 16:9 / 1:1 is chosen)
+        val camAspectRatio = if (aspectRatioMode == AspectRatioMode.RATIO_16_9 && mode == CameraMode.VIDEO) {
+            AspectRatio.RATIO_16_9
+        } else {
+            AspectRatio.RATIO_4_3
         }
 
         val previewResSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy(camAspectRatio, AspectRatioStrategy.FALLBACK_RULE_AUTO))
             .build()
 
-        val previewBuilder = Preview.Builder()
+        val preview = Preview.Builder()
             .setResolutionSelector(previewResSelector)
-
-        val preview = previewBuilder.build().also {
-            it.setSurfaceProvider(previewView.surfaceProvider)
-        }
+            .build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
+            }
         previewUseCase = preview
 
-        // Pick maximum supported sensor resolution (or user-selected resolution from Settings)
         val targetSize: Size? = caps.supportedPhotoSizes.getOrNull(prefs.selectedResolutionIndex)
             ?: caps.maxPhotoSize
 
-        val captureResSelector = if (targetSize != null && aspectRatioMode == AspectRatioMode.RATIO_4_3) {
+        val captureResSelector = if (targetSize != null) {
             ResolutionSelector.Builder()
                 .setResolutionStrategy(
                     ResolutionStrategy(targetSize, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
@@ -193,15 +197,13 @@ class CameraControllerManager(
                 }
             )
 
-        // Apply Camera2 Interop high-quality edge/denoise defaults when not using vendor extension
         if (desiredExtension == ExtensionMode.NONE) {
-            applyCamera2CaptureOptions(captureBuilder, proSettings)
+            applyCamera2HighQualityOptions(captureBuilder, proSettings, caps.supportsOis)
         }
 
         val capture = captureBuilder.build()
         imageCapture = capture
 
-        // Live AI Analyzer (YUV_420_888 for ML Kit + Histogram + Metrics)
         liveAiAnalyzer?.close()
         val analyzer = LiveAiAnalyzer(
             isFrontCamera = { isFrontLens },
@@ -221,7 +223,6 @@ class CameraControllerManager(
             .also { it.setAnalyzer(analysisExecutor, analyzer) }
         imageAnalysis = analysis
 
-        // Video capture use case (only bound in VIDEO mode for maximum photo sensor resolution in photo modes)
         val recorderQuality = when (prefs.videoQuality) {
             VideoQualityMode.UHD_4K -> Quality.UHD
             VideoQualityMode.FHD_1080P -> Quality.FHD
@@ -245,21 +246,23 @@ class CameraControllerManager(
                 provider.bindToLifecycle(lifecycleOwner, effectiveSelector, preview, capture, analysis)
             }
             currentCamera = camera
-
-            // Torch state
             camera.cameraControl.enableTorch(flashMode == FlashMode.TORCH)
 
-            // Observe zoom state
             camera.cameraInfo.zoomState.observe(lifecycleOwner) { state ->
                 onZoomStateChanged(state.zoomRatio, state.minZoomRatio, state.maxZoomRatio)
             }
 
-            // Apply live Camera2 manual settings
             if (desiredExtension == ExtensionMode.NONE) {
                 applyLiveProSettings(proSettings)
             }
+
+            // Apply cinema highlight-protection AE metering bias (keeps skies & neon intact on Xiaomi/Poco!)
+            if (mode == CameraMode.CINEMA || mode == CameraMode.NIGHT || mode == CameraMode.PORTRAIT) {
+                setExposureEv(cinemaMeterBiasEv)
+            } else {
+                setExposureEv(0f)
+            }
         } catch (exc: Exception) {
-            // Fallback cleanly to base selector if vendor extension fails on certain OEMs
             try {
                 provider.unbindAll()
                 val camera = if (videoUseCase != null) {
@@ -272,14 +275,23 @@ class CameraControllerManager(
                 camera.cameraInfo.zoomState.observe(lifecycleOwner) { state ->
                     onZoomStateChanged(state.zoomRatio, state.minZoomRatio, state.maxZoomRatio)
                 }
+                if (mode == CameraMode.CINEMA) setExposureEv(cinemaMeterBiasEv)
             } catch (inner: Exception) {
                 onErrorMessage("تعذر تشغيل الكاميرا: ${inner.localizedMessage ?: "خطأ غير معروف"}")
             }
         }
     }
 
+    fun unbindAllForRawCapture() {
+        runCatching { cameraProvider?.unbindAll() }
+    }
+
     @OptIn(ExperimentalCamera2Interop::class)
-    private fun applyCamera2CaptureOptions(builder: ImageCapture.Builder, pro: ProManualSettings) {
+    private fun applyCamera2HighQualityOptions(
+        builder: ImageCapture.Builder,
+        pro: ProManualSettings,
+        supportsOis: Boolean
+    ) {
         val ext = Camera2Interop.Extender(builder)
         ext.setCaptureRequestOption(
             CaptureRequest.EDGE_MODE,
@@ -293,6 +305,21 @@ class CameraControllerManager(
             CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
             CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
         )
+        ext.setCaptureRequestOption(
+            CaptureRequest.SHADING_MODE,
+            CaptureRequest.SHADING_MODE_HIGH_QUALITY
+        )
+        ext.setCaptureRequestOption(
+            CaptureRequest.TONEMAP_MODE,
+            CaptureRequest.TONEMAP_MODE_HIGH_QUALITY
+        )
+        if (supportsOis) {
+            ext.setCaptureRequestOption(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (pro.opticalStabilizationOn) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+            )
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ext.setCaptureRequestOption(
                 CaptureRequest.DISTORTION_CORRECTION_MODE,
@@ -306,7 +333,6 @@ class CameraControllerManager(
         val cam = currentCamera ?: return
         val cam2Control = Camera2CameraControl.from(cam.cameraControl)
         val options = CaptureRequestOptions.Builder().apply {
-            // Auto-exposure vs Manual ISO/Shutter
             if (!pro.isoAuto || !pro.shutterAuto) {
                 setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                 val safeIso = pro.isoValue.coerceIn(currentCapabilities.isoRange.first, currentCapabilities.isoRange.last)
@@ -320,10 +346,8 @@ class CameraControllerManager(
                 setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             }
 
-            // AE Lock
             setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, pro.aeLocked)
 
-            // Focus mode
             if (!pro.focusAuto && currentCapabilities.minFocusDistance > 0f) {
                 setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 setCaptureRequestOption(
@@ -337,7 +361,6 @@ class CameraControllerManager(
                 )
             }
 
-            // White balance
             val awbMode = when (pro.whiteBalancePreset) {
                 WhiteBalancePreset.AUTO -> CaptureRequest.CONTROL_AWB_MODE_AUTO
                 WhiteBalancePreset.DAYLIGHT -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
@@ -348,7 +371,14 @@ class CameraControllerManager(
             }
             setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awbMode)
 
-            // Hardware image quality flags
+            if (currentCapabilities.supportsOis) {
+                setCaptureRequestOption(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    if (pro.opticalStabilizationOn) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                    else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+                )
+            }
+
             setCaptureRequestOption(
                 CaptureRequest.EDGE_MODE,
                 if (pro.hardwareEdgeHighQuality) CaptureRequest.EDGE_MODE_HIGH_QUALITY else CaptureRequest.EDGE_MODE_FAST
@@ -375,22 +405,19 @@ class CameraControllerManager(
         currentCamera?.cameraControl?.setZoomRatio(ratio)
     }
 
-    fun setExposureCompensation(evNormalized: Float) {
+    fun setExposureEv(evStops: Float) {
         val cam = currentCamera ?: return
-        val range = cam.cameraInfo.exposureState.exposureCompensationRange
-        if (range.lower == 0 && range.upper == 0) return
-        val index = if (evNormalized >= 0f) {
-            (evNormalized * range.upper).toInt()
-        } else {
-            (-evNormalized * range.lower).toInt()
-        }.coerceIn(range.lower, range.upper)
+        val expState = cam.cameraInfo.exposureState
+        val range = expState.exposureCompensationRange
+        val step = expState.exposureCompensationStep.toFloat()
+        if (range.lower == 0 && range.upper == 0 || step <= 0f) return
+        val index = (evStops / step).toInt().coerceIn(range.lower, range.upper)
         cam.cameraControl.setExposureCompensationIndex(index)
     }
 
     fun focusAtPoint(previewView: PreviewView, x: Float, y: Float) {
         val cam = currentCamera ?: return
-        val factory = previewView.meteringPointFactory
-        val point = factory.createPoint(x, y)
+        val point = previewView.meteringPointFactory.createPoint(x, y)
         val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
             .setAutoCancelDuration(4, TimeUnit.SECONDS)
             .build()
@@ -441,10 +468,10 @@ class CameraControllerManager(
         }
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val contentValues = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "LUMA_VID_${ts}.mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, "LUMA_CINE_${ts}.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/LumaAI Pro")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/LumaAI Cinema")
             }
         }
         val outputOptions = MediaStoreOutputOptions.Builder(
@@ -510,7 +537,7 @@ class CameraControllerManager(
             val maxMp = if (maxSize != null) (maxSize.width.toLong() * maxSize.height.toLong()) / 1_000_000f else 0f
 
             val isoAndroid = cam2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-            val isoRange = if (isoAndroid != null) isoAndroid.lower..isoAndroid.upper else 100..3200
+            val isoRange = if (isoAndroid != null) isoAndroid.lower..isoAndroid.upper else 50..3200
 
             val expAndroid = cam2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
             val expRange = if (expAndroid != null) expAndroid.lower..expAndroid.upper else 100_000L..1_000_000_000L
@@ -518,8 +545,22 @@ class CameraControllerManager(
             val minFocus = cam2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
             val capsArr = cam2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
             val supportsRaw = capsArr?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
+
+            val oisModes = cam2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+            val supportsOis = oisModes?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+
             val focals = cam2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                 ?.toList().orEmpty()
+
+            // Discover available lens options
+            val lenses = provider.availableCameraInfos.mapNotNull { cInfo ->
+                val c2 = Camera2CameraInfo.from(cInfo)
+                val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
+                val fl = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f
+                if (facing == CameraCharacteristics.LENS_FACING_BACK) {
+                    CameraLensOption(c2.cameraId, String.format("%.1fmm", fl), fl, isFront = false)
+                } else null
+            }
 
             val zoomState = info.zoomState.value
             val minZoom = zoomState?.minZoomRatio ?: 1f
@@ -531,10 +572,12 @@ class CameraControllerManager(
                 maxPhotoSize = maxSize,
                 maxMegapixels = maxMp,
                 supportedPhotoSizes = sizes,
+                availableLenses = lenses,
                 isoRange = isoRange,
                 exposureTimeRangeNanos = expRange,
                 minFocusDistance = minFocus,
                 supportsRaw = supportsRaw,
+                supportsOis = supportsOis,
                 supportsHdrExtension = extMgr?.isExtensionAvailable(selector, ExtensionMode.HDR) == true,
                 supportsNightExtension = extMgr?.isExtensionAvailable(selector, ExtensionMode.NIGHT) == true,
                 supportsBokehExtension = extMgr?.isExtensionAvailable(selector, ExtensionMode.BOKEH) == true,
