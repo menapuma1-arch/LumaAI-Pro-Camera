@@ -404,11 +404,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
                 cameraManager.unbindAllForRawCapture()
                 delay(120L)
-                val rawItem = RawCaptureManager.captureDng(
-                    context = getApplication(),
-                    cameraId = state.capabilities.cameraId,
-                    proSettings = state.proSettings
-                )
+                val rawItem = withContext(Dispatchers.IO) {
+                    RawCaptureManager.captureDng(
+                        context = getApplication(),
+                        cameraId = state.capabilities.cameraId,
+                        proSettings = state.proSettings
+                    )
+                }
                 if (lifecycleOwner != null && previewView != null) {
                     bindCamera(lifecycleOwner, previewView)
                 }

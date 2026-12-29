@@ -172,7 +172,7 @@ class CameraControllerManager(
         val targetSize: Size? = caps.supportedPhotoSizes.getOrNull(prefs.selectedResolutionIndex)
             ?: caps.maxPhotoSize
 
-        val captureResSelector = if (targetSize != null) {
+        val captureResSelector = if (desiredExtension == ExtensionMode.NONE && targetSize != null) {
             ResolutionSelector.Builder()
                 .setResolutionStrategy(
                     ResolutionStrategy(targetSize, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
@@ -293,38 +293,28 @@ class CameraControllerManager(
         supportsOis: Boolean
     ) {
         val ext = Camera2Interop.Extender(builder)
-        ext.setCaptureRequestOption(
-            CaptureRequest.EDGE_MODE,
-            if (pro.hardwareEdgeHighQuality) CaptureRequest.EDGE_MODE_HIGH_QUALITY else CaptureRequest.EDGE_MODE_FAST
-        )
-        ext.setCaptureRequestOption(
-            CaptureRequest.NOISE_REDUCTION_MODE,
-            if (pro.hardwareNrHighQuality) CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY else CaptureRequest.NOISE_REDUCTION_MODE_FAST
-        )
-        ext.setCaptureRequestOption(
-            CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
-            CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
-        )
-        ext.setCaptureRequestOption(
-            CaptureRequest.SHADING_MODE,
-            CaptureRequest.SHADING_MODE_HIGH_QUALITY
-        )
-        ext.setCaptureRequestOption(
-            CaptureRequest.TONEMAP_MODE,
-            CaptureRequest.TONEMAP_MODE_HIGH_QUALITY
-        )
-        if (supportsOis) {
+        runCatching {
             ext.setCaptureRequestOption(
-                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                if (pro.opticalStabilizationOn) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
-                else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+                CaptureRequest.EDGE_MODE,
+                if (pro.hardwareEdgeHighQuality) CaptureRequest.EDGE_MODE_HIGH_QUALITY else CaptureRequest.EDGE_MODE_FAST
+            )
+            ext.setCaptureRequestOption(
+                CaptureRequest.NOISE_REDUCTION_MODE,
+                if (pro.hardwareNrHighQuality) CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY else CaptureRequest.NOISE_REDUCTION_MODE_FAST
+            )
+            ext.setCaptureRequestOption(
+                CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
+                CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
             )
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            ext.setCaptureRequestOption(
-                CaptureRequest.DISTORTION_CORRECTION_MODE,
-                CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY
-            )
+        if (supportsOis) {
+            runCatching {
+                ext.setCaptureRequestOption(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    if (pro.opticalStabilizationOn) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                    else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+                )
+            }
         }
     }
 
@@ -407,12 +397,15 @@ class CameraControllerManager(
 
     fun setExposureEv(evStops: Float) {
         val cam = currentCamera ?: return
-        val expState = cam.cameraInfo.exposureState
-        val range = expState.exposureCompensationRange
-        val step = expState.exposureCompensationStep.toFloat()
-        if (range.lower == 0 && range.upper == 0 || step <= 0f) return
-        val index = (evStops / step).toInt().coerceIn(range.lower, range.upper)
-        cam.cameraControl.setExposureCompensationIndex(index)
+        runCatching {
+            val expState = cam.cameraInfo.exposureState
+            if (!expState.isExposureCompensationSupported) return
+            val range = expState.exposureCompensationRange
+            val step = expState.exposureCompensationStep.toFloat()
+            if ((range.lower == 0 && range.upper == 0) || step <= 0f) return
+            val index = (evStops / step).toInt().coerceIn(range.lower, range.upper)
+            cam.cameraControl.setExposureCompensationIndex(index)
+        }
     }
 
     fun focusAtPoint(previewView: PreviewView, x: Float, y: Float) {
